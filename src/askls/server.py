@@ -2,11 +2,10 @@
 
     askls                 # speak LSP on stdin and stdout (an editor starts it)
     askls check FILE...   # print the diagnostics of files and exit 1 if any (pre-commit, CI)
-    askls setup           # download Kettei Core (once; ippon says the size first)
 
 Rules read Markdown and text files, or the comments of the files their `files` globs name (rules.py); stale
-docstrings are checked in Python files (docstrings.py). askls finds ippon's server, or starts one (IPPON_URL names
-your own instead)."""
+docstrings are checked in Python files (docstrings.py). askls finds ippon's server, or starts one, downloading
+Kettei Core the first time (serving.py; IPPON_URL names a server of your own instead)."""
 
 from __future__ import annotations
 
@@ -41,11 +40,14 @@ class Askls(LanguageServer):
     def __init__(self) -> None:
         super().__init__("askls", "0.1.0")
         self.http = httpx.AsyncClient(timeout=60)
-        self.servers = serving.Servers()
+        self.servers = serving.Servers(self.say, shown=False)
         self.settings, self.rules = rules.load(None)
         self.answers: dict[str, object] = {}  # a part's or a function's key -> its answers
         self.asking: set[str] = set()
         self.before: dict[str, str | None] = {}  # a Python file's path -> its text at git's last commit
+
+    def say(self, message: str) -> None:
+        self.window_show_message(lsp.ShowMessageParams(lsp.MessageType.Info, f"askls: {message}"))
 
     async def answer(self, state: str, questions: dict) -> dict:
         url = await self.servers.url(rules.MODEL)
@@ -258,6 +260,7 @@ async def check_files(paths: list[Path]) -> int:
     """`askls check`: every sentence and function of the files asked as the editor would, flags printed as
     path:line:column, exit 1 when any is flagged. Python files are checked against git's last commit."""
     server.settings, server.rules = rules.load(paths[0].resolve().parent)
+    server.servers = serving.Servers(lambda message: print(f"askls: {message}", file=sys.stderr), shown=True)
     for line in await rules.calibrate(server.answer, server.rules):
         print(f"rule: {line}", file=sys.stderr)
     gate = asyncio.Semaphore(16)
@@ -281,8 +284,6 @@ async def check_files(paths: list[Path]) -> int:
 
 
 def main() -> None:
-    if sys.argv[1:2] == ["setup"]:
-        raise SystemExit(serving.setup(rules.MODEL))
     if sys.argv[1:2] == ["check"]:
         try:
             raise SystemExit(asyncio.run(check_files([Path(p) for p in sys.argv[2:]])))

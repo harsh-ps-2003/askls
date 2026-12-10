@@ -13,11 +13,11 @@ silicon Mac.
 
 ```sh
 uv tool install git+https://github.com/harsh-ps-2003/askls
-askls setup   # once: downloads the model (Kettei Core, 10 GB), saying the size first
 ```
 
-askls starts the model server itself when your editor first asks, and reuses one that is already running. It never
-downloads a model on its own. To use a server you run yourself, set `IPPON_URL`.
+The first time your editor starts askls, it downloads Kettei Core (10 GB, once) and tells you when it starts and
+ends. After that it starts the model server itself, or reuses one already running. To use a server you run yourself,
+set `IPPON_URL`.
 
 ## Stale docstrings
 
