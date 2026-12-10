@@ -75,11 +75,13 @@ class Askls(LanguageServer):
         groups: dict[str, list[dict]] = {}
         for rule in self.rules:
             if rule["id"] in sentence.rules and rule.get("ask", True):
+                # Kettei Core separates comment rules' examples better when told the text is a code comment
                 if rule.get("scope") == "paragraph":
                     label = "Last sentence" if rule.get("edge") == "end" else "Sentence"
-                    state = f"Paragraph: {sentence.before}\n{label}: {sentence.text}"
+                    whole = "Code comment" if sentence.comment else "Paragraph"
+                    state = f"{whole}: {sentence.before}\n{label}: {sentence.text}"
                 else:
-                    state = sentence.text
+                    state = f"Code comment: {sentence.text}" if sentence.comment else sentence.text
                 groups.setdefault(state, []).append(rule)
         return [
             Part(f"{state}\x00{','.join(r['id'] for r in group)}", state, tuple(group))

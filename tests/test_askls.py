@@ -1,3 +1,4 @@
+import asyncio
 import subprocess
 import sys
 
@@ -101,8 +102,13 @@ def test_check_flags_a_slogan_and_leaves_a_fact(tmp_path) -> None:
     assert ":1:1: Not X but Y" in lines[0]
 
 
-def test_a_project_rule_joins_the_built_in_ones(tmp_path) -> None:
-    (tmp_path / "askls.json").write_text('{"prose_habits": false, "rules": [{"name": "Dates", "question": "Q?"}]}')
-    settings, loaded = rules.load(tmp_path / "docs")
-    assert [r["name"] for r in loaded] == ["Dates"]
-    assert loaded[0]["bar"] == 0.5
+def test_a_project_rule_needs_examples_or_a_bar(tmp_path) -> None:
+    """Core's answers sit in different ranges per question, so a rule with no way to set its threshold is skipped."""
+    (tmp_path / "askls.json").write_text(
+        '{"prose_habits": false, "rules": [{"name": "Dates", "question": "Q?"}, {"name": "Own", "question": "Q?", '
+        '"bar": 0.7}]}'
+    )
+    _, loaded = rules.load(tmp_path / "docs")
+    report = asyncio.run(rules.calibrate(None, loaded))
+    assert [r["name"] for r in loaded] == ["Own"]
+    assert report == ["Dates: skipped, it needs examples (or a bar) to set its threshold"]

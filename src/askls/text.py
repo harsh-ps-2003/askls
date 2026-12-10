@@ -30,6 +30,7 @@ class Sentence:
     start: int  # offsets into the document
     end: int
     rules: tuple[str, ...]  # the rules whose shape it has
+    comment: bool = False  # from a code file's comments
 
 
 def comments(source: str) -> str:
@@ -112,6 +113,8 @@ def sentences(document: str, rules: list[dict], markdown: bool = True) -> list[S
             if sentence:
                 before = " ".join(text[:a].split())
                 found.append(
-                    Sentence(sentence, before, base + a, base + b, shaped(sentence, index, len(pieces), rules))
+                    Sentence(
+                        sentence, before, base + a, base + b, shaped(sentence, index, len(pieces), rules), not markdown
+                    )
                 )
     return found

@@ -1,7 +1,8 @@
 # askls
 
-A small language server where every diagnostic is a yes/no question to a decision model, Kettei Core, running on
-your Mac.
+A small language server where every diagnostic is a yes/no question to
+[Kettei Core](https://huggingface.co/Sqwish/Kettei-Core), a decision model running on your Mac. It runs Kettei Core
+only: every threshold and default here was measured on it.
 
 Write a rule as a question ("Does this sentence promise a date we haven't committed to?"), and askls underlines the
 sentences the model says yes to, about 50 ms after you finish typing one. It ships with one check that needs no rules
@@ -58,8 +59,9 @@ Put an `askls.json` at your project's root:
 - `files` (optional) names other files by glob, such as `["*.js", "*.py"]`. In those, askls reads only the comments
   and docstrings.
 - `find` (optional) asks only sentences with that pattern: cheaper, and fewer false alarms.
-- `examples` set the rule's threshold. If the model can't tell your flag examples from your pass examples, askls says
-  so when it starts: reword the question, or the rule may be a pattern, not a judgment.
+- `examples` set the rule's threshold. A rule needs them, or a `bar` of its own: Kettei Core's answers sit in
+  different ranges for different questions, so no single default fits. If it can't tell your flag examples from your
+  pass examples, askls says so when it starts: reword the question, or the rule may be a pattern, not a judgment.
 
 A rule for code comments:
 
