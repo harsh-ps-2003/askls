@@ -50,10 +50,6 @@ def start(model: str) -> str:
     return server.url
 
 
-def setup(models: list[str]) -> int:
-    """`askls setup`: download each model with ippon's own `pull`, which says what it takes and shows progress."""
-    for model in dict.fromkeys(models):
-        done = subprocess.run([sys.executable, "-m", "ippon", "pull", model])
-        if done.returncode:
-            return done.returncode
-    return 0
+def setup(model: str) -> int:
+    """`askls setup`: download the model with ippon's own `pull`, which says what it takes and shows progress."""
+    return subprocess.run([sys.executable, "-m", "ippon", "pull", model]).returncode

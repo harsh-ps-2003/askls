@@ -16,6 +16,30 @@
           "The first request will download the model."
         ]
       }
+    },
+    {
+      "name": "Known shortcut",
+      "question": "Does this code comment admit that the code is a shortcut, a hack or knowingly wrong?",
+      "files": [
+        "*.py",
+        "*.js",
+        "*.ts",
+        "*.go",
+        "*.rs"
+      ],
+      "find": "\\b(hack|workaround|temporary|for now|quick|fixme|todo|ugly)\\b",
+      "examples": {
+        "flag": [
+          "Hack for now: we parse the date by hand because the library breaks on leap years.",
+          "Temporary workaround, the retry hides a race we haven't found.",
+          "Quick and ugly fix, remove before the release."
+        ],
+        "pass": [
+          "Removes the temporary file once the upload finishes.",
+          "A quick check that the key exists before the slower lookup.",
+          "Works around the browser's 4 KB cookie limit by splitting the value."
+        ]
+      }
     }
   ]
 }

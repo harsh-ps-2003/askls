@@ -3,7 +3,6 @@
 askls.json, at a project's root:
 
     {
-      "model": "kettei-core",          // any decision model `ippon serve` runs; a rule can name its own
       "prose_habits": true,            // the built-in rules (data/prose-habits.json)
       "docstrings": true,              // stale docstrings in Python files
       "rules": [
@@ -11,6 +10,7 @@ askls.json, at a project's root:
          "question": "Does this sentence promise a feature or change that doesn't exist yet?",
          "find": "\\b(will|soon|later)\\b",                       // optional: ask only sentences with this shape
          "scope": "sentence",                                     // or "paragraph": the paragraph before it too
+         "files": ["*.md", "*.txt", "*.rst"],                     // the default; any other file: its comments
          "examples": {"flag": ["Windows support will arrive next month."],
                       "pass": ["The server will start when a client asks."]}}
       ]
@@ -18,7 +18,7 @@ askls.json, at a project's root:
 
 A rule with examples gets its bar from the model's answers about them (midway between the two groups when they
 separate), and a report line says when they don't: then the question needs rewording, or the rule is a pattern, not a
-judgment. Without examples, a rule's bar is 0.5 unless it sets one."""
+judgment. Without examples, a rule's bar is 0.5 unless it sets one. Every question goes to Kettei Core."""
 
 from __future__ import annotations
 
@@ -26,9 +26,21 @@ import asyncio
 import json
 from collections.abc import Awaitable, Callable
 from importlib.resources import files
-from pathlib import Path
+from pathlib import Path, PurePath
 
 CONFIG = "askls.json"
+MODEL = "kettei-core"
+PROSE_FILES = ("*.md", "*.markdown", "*.txt", "*.rst")
+
+
+def is_prose(path: str) -> bool:
+    return any(PurePath(path).match(glob) for glob in PROSE_FILES)
+
+
+def applies(rule: dict, path: str) -> bool:
+    """Whether a rule reads this file: one of its `files` globs (Markdown and text by default) matches."""
+    globs = rule.get("files", PROSE_FILES)
+    return any(PurePath(path).match(glob) for glob in ([globs] if isinstance(globs, str) else globs))
 
 
 def find_config(start: Path) -> Path | None:
@@ -41,7 +53,7 @@ def find_config(start: Path) -> Path | None:
 def load(root: Path | None) -> tuple[dict, list[dict]]:
     """A project's settings and rules: the built-in prose habits (unless "prose_habits": false), then its own."""
     path = find_config(root) if root else None
-    settings = {"model": "kettei-core", "prose_habits": True, "docstrings": True}
+    settings = {"prose_habits": True, "docstrings": True}
     if path:
         settings |= json.loads(path.read_text())
     rules = (
@@ -52,9 +64,7 @@ def load(root: Path | None) -> tuple[dict, list[dict]]:
     return settings, rules
 
 
-async def calibrate(
-    answer: Callable[[str, dict, str], Awaitable[dict[str, float]]], rules: list[dict], model: str
-) -> list[str]:
+async def calibrate(answer: Callable[[str, dict], Awaitable[dict[str, float]]], rules: list[dict]) -> list[str]:
     """Set each rule with examples' bar from the model's answers about them; one report line per such rule."""
     report = []
 
@@ -63,13 +73,8 @@ async def calibrate(
         if not examples:
             return
         question = {rule["id"]: {"type": "noul", "instructions": rule["question"]}}
-        use = rule.get("model", model)
-        flag = [
-            a[rule["id"]] for a in await asyncio.gather(*(answer(t, question, use) for t in examples.get("flag", [])))
-        ]
-        keep = [
-            a[rule["id"]] for a in await asyncio.gather(*(answer(t, question, use) for t in examples.get("pass", [])))
-        ]
+        flag = [a[rule["id"]] for a in await asyncio.gather(*(answer(t, question) for t in examples.get("flag", [])))]
+        keep = [a[rule["id"]] for a in await asyncio.gather(*(answer(t, question) for t in examples.get("pass", [])))]
         highest = max(keep, default=0.0)
         if flag and min(flag) > highest:
             rule["bar"] = round((min(flag) + highest) / 2, 3)

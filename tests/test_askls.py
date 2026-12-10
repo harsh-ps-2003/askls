@@ -25,6 +25,17 @@ def test_prose_reads_only_sentences_at_their_offsets() -> None:
     assert text.sentences("See [the docs](https://e.com/maker).", [maker])[0].rules == ()  # URLs aren't words
 
 
+def test_rules_read_the_comments_of_the_files_they_name() -> None:
+    """A code file's comments become prose at their own offsets; a // or # inside a string is no comment."""
+    code = 'url = "http://x.com/#a"  // Retries once. A hack for now.\n/* Block note.\n * Second line. */\nx()\n'
+    found = text.sentences(text.comments(code), [], markdown=False)
+    assert [s.text for s in found] == ["Retries once.", "A hack for now.", "Block note.", "Second line."]
+    assert all(code[s.start : s.end] == s.text for s in found)
+    js = {"id": "js", "files": ["*.js"]}
+    assert rules.applies(js, "src/app.js") and not rules.applies(js, "README.md")
+    assert rules.applies({"id": "prose"}, "docs/guide.md") and not rules.applies({"id": "prose"}, "app.js")
+
+
 def test_docstring_claims_keep_version_notes_and_skip_code() -> None:
     doc = """Generate an etag for some data.
 

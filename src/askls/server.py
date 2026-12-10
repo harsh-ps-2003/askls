@@ -1,11 +1,12 @@
-"""askls: a language server whose diagnostics are yes/no questions to a decision model on `ippon serve`.
+"""askls: a language server whose diagnostics are yes/no questions to Kettei Core, running on this Mac with ippon.
 
     askls                 # speak LSP on stdin and stdout (an editor starts it)
     askls check FILE...   # print the diagnostics of files and exit 1 if any (pre-commit, CI)
-    askls setup           # download the models askls.json names (once; ippon says the size first)
+    askls setup           # download Kettei Core (once; ippon says the size first)
 
-askls finds ippon's server for each model and starts one when none runs (IPPON_URL names your own instead).
-Prose rules apply to Markdown and text, stale docstrings to Python (see rules.py and docstrings.py)."""
+Rules read Markdown and text files, or the comments of the files their `files` globs name (rules.py); stale
+docstrings are checked in Python files (docstrings.py). askls finds ippon's server, or starts one (IPPON_URL names
+your own instead)."""
 
 from __future__ import annotations
 
@@ -20,17 +21,20 @@ from pygls.lsp.server import LanguageServer
 
 from . import docstrings, rules, serving, text
 
-PROSE = {"markdown", "plaintext", "text", "txt", "rst"}
+Span = tuple[int, int, str, str]  # start, end, message, code
 
 
 @dataclass(frozen=True)
 class Part:
-    """One request about a sentence: the rules asked of the same state and model."""
+    """One request about a sentence: the rules asked of the same state."""
 
     key: str
     state: str
-    model: str
     rules: tuple[dict, ...]
+
+
+def function_key(function: docstrings.Function, mode: str, before: str | None) -> str:
+    return f"{mode}:{function.key}:{hash(before)}"
 
 
 class Askls(LanguageServer):
@@ -39,40 +43,47 @@ class Askls(LanguageServer):
         self.http = httpx.AsyncClient(timeout=60)
         self.servers = serving.Servers()
         self.settings, self.rules = rules.load(None)
-        self.answers: dict[str, dict] = {}  # a part's key, or a function's -> its answers
+        self.answers: dict[str, object] = {}  # a part's or a function's key -> its answers
         self.asking: set[str] = set()
         self.before: dict[str, str | None] = {}  # a Python file's path -> its text at git's last commit
 
-    async def answer(self, state: str, questions: dict, model: str) -> dict:
-        url = await self.servers.url(model)
+    async def answer(self, state: str, questions: dict) -> dict:
+        url = await self.servers.url(rules.MODEL)
         try:
             response = await self.http.post(
                 f"{url}/v1/systemone",
-                json={"model": model, "state": state, "questions": questions},
+                json={"model": rules.MODEL, "state": state, "questions": questions},
                 headers={"X-Ippon-Client": "askls"},
             )
         except httpx.ConnectError:
-            self.servers.forget(model)  # it stopped: the next request starts it again
+            self.servers.forget(rules.MODEL)  # it stopped: the next request starts it again
             raise
         response.raise_for_status()
         return {k: a.get("noul", a.get("probabilities")) for k, a in response.json()["answers"].items()}
 
-    # --- prose -------------------------------------------------------------------------------------------------
+    # --- rules -------------------------------------------------------------------------------------------------
+
+    def sentences(self, path: str, source: str) -> list[text.Sentence]:
+        """The sentences the rules for this file read: a prose file's own, or any other file's comments."""
+        mine = [r for r in self.rules if rules.applies(r, path)]
+        if not mine:
+            return []
+        prose = rules.is_prose(path)
+        return text.sentences(source if prose else text.comments(source), mine, markdown=prose)
 
     def parts(self, sentence: text.Sentence) -> list[Part]:
-        mine = [r for r in self.rules if r["id"] in sentence.rules and r.get("ask", True)]
-        groups: dict[tuple[str, str], list[dict]] = {}
-        for rule in mine:
-            model = rule.get("model", self.settings["model"])
-            if rule.get("scope") == "paragraph":
-                label = "Last sentence" if rule.get("edge") == "end" else "Sentence"
-                state = f"Paragraph: {sentence.before}\n{label}: {sentence.text}"
-            else:
-                state = sentence.text
-            groups.setdefault((state, model), []).append(rule)
+        groups: dict[str, list[dict]] = {}
+        for rule in self.rules:
+            if rule["id"] in sentence.rules and rule.get("ask", True):
+                if rule.get("scope") == "paragraph":
+                    label = "Last sentence" if rule.get("edge") == "end" else "Sentence"
+                    state = f"Paragraph: {sentence.before}\n{label}: {sentence.text}"
+                else:
+                    state = sentence.text
+                groups.setdefault(state, []).append(rule)
         return [
-            Part(f"{model}\x00{state}\x00{','.join(r['id'] for r in group)}", state, model, tuple(group))
-            for (state, model), group in groups.items()
+            Part(f"{state}\x00{','.join(r['id'] for r in group)}", state, tuple(group))
+            for state, group in groups.items()
         ]
 
     def score(self, sentence: text.Sentence) -> dict[str, float]:
@@ -81,62 +92,57 @@ class Askls(LanguageServer):
 
     async def ask(self, part: Part) -> None:
         questions = {r["id"]: {"type": "noul", "instructions": r["question"]} for r in part.rules}
-        self.answers[part.key] = await self.answer(part.state, questions, part.model)
+        self.answers[part.key] = await self.answer(part.state, questions)
 
-    def prose_flags(self, source: str) -> list[tuple[int, int, str, str]]:
+    def rule_flags(self, path: str, source: str) -> list[Span]:
         out = []
-        for sentence in text.sentences(source, self.rules):
+        for sentence in self.sentences(path, source):
             answered = self.score(sentence)
             for rule in self.rules:
                 if rule["id"] in answered and answered[rule["id"]] >= rule["bar"]:
-                    out.append(
-                        (sentence.start, sentence.end, f"{rule['name']} ({answered[rule['id']]:.2f})", rule["id"])
-                    )
+                    message = f"{rule['name']} ({answered[rule['id']]:.2f})"
+                    out.append((sentence.start, sentence.end, message, rule["id"]))
         return out
 
-    def prose_wanted(self, source: str) -> list[Part]:
-        return [
-            p
-            for s in text.sentences(source, self.rules)
-            if text.FINISHED.search(s.text)
+    def parts_wanted(self, path: str, source: str, finished_only: bool) -> list[Part]:
+        """The parts not asked yet; while typing, only those of sentences whose full stop is typed."""
+        wanted = {
+            p.key: p
+            for s in self.sentences(path, source)
+            if not finished_only or text.FINISHED.search(s.text)
             for p in self.parts(s)
-            if p.key not in self.answers and p.key not in self.asking
-        ]
+        }
+        return [p for k, p in wanted.items() if k not in self.answers and k not in self.asking]
 
     # --- docstrings --------------------------------------------------------------------------------------------
 
     def plan(self, path: str, source: str):
+        """Each function of a Python file and how to check it; [] for other files, None while it doesn't parse."""
+        if not path.endswith(".py") or not self.settings["docstrings"]:
+            return []
         if path not in self.before:
             self.before[path] = docstrings.committed(path)
         return docstrings.plan(source, self.before[path])
 
-    def docstring_flags(self, source: str, planned) -> list[tuple[int, int, str, str]]:
+    def docstring_flags(self, source: str, planned) -> list[Span]:
         out = []
-        for function, mode, before in planned or []:
-            key = f"{mode}:{function.key}:{hash(before)}"
+        for function, mode, before in planned:
             if mode != "skip":
-                items, answers = self.answers.get(key, ([], []))
-                out += [
-                    (a, b, m, "stale-docstring") for a, b, m in docstrings.flags(source, function, mode, items, answers)
-                ]
+                items, answers = self.answers.get(function_key(function, mode, before), ([], []))
+                found = docstrings.flags(source, function, mode, items, answers)
+                out += [(a, b, m, "stale-docstring") for a, b, m in found]
         return out
 
-    async def ask_function(self, function, mode: str, before: str | None) -> None:
-        key = f"{mode}:{function.key}:{hash(before)}"
-        items, body = docstrings.request(function, mode, before, self.settings["model"])
-        if not body["questions"]:
-            self.answers[key] = ([], [])
-            return
-        answers = await self.answer(body["state"], body["questions"], body["model"])
-        self.answers[key] = (items, [answers[k] for k in body["questions"]])
+    async def ask_function(self, function: docstrings.Function, mode: str, before: str | None) -> None:
+        items, body = docstrings.request(function, mode, before, rules.MODEL)
+        answers = await self.answer(body["state"], body["questions"]) if body["questions"] else {}
+        self.answers[function_key(function, mode, before)] = (items, [answers[k] for k in body["questions"]])
 
-    def functions_wanted(self, planned):
+    def functions_wanted(self, planned) -> list[tuple]:
         return [
-            (f, m, b)
-            for f, m, b in planned or []
-            if m != "skip"
-            and f"{m}:{f.key}:{hash(b)}" not in self.answers
-            and f"{m}:{f.key}:{hash(b)}" not in self.asking
+            job
+            for job in planned
+            if job[1] != "skip" and function_key(*job) not in self.answers and function_key(*job) not in self.asking
         ]
 
 
@@ -150,19 +156,12 @@ def position(document: str, offset: int) -> lsp.Position:
     return lsp.Position(line, len(document[start:offset].encode("utf-16-le")) // 2)
 
 
-def is_python(document) -> bool:
-    return document.language_id == "python" or document.uri.endswith(".py")
-
-
 def publish(uri: str) -> None:
     document = server.workspace.get_text_document(uri)
-    if is_python(document):
-        planned = server.plan(document.path, document.source) if server.settings["docstrings"] else []
-        if planned is None:
-            return  # mid-edit: the file doesn't parse, so the last flags stay
-        spans = server.docstring_flags(document.source, planned)
-    else:
-        spans = server.prose_flags(document.source)
+    planned = server.plan(document.path, document.source)
+    if planned is None:
+        return  # mid-edit: the Python file doesn't parse, so the last flags stay
+    spans = server.docstring_flags(document.source, planned) + server.rule_flags(document.path, document.source)
     diagnostics = [
         lsp.Diagnostic(
             range=lsp.Range(position(document.source, a), position(document.source, b)),
@@ -179,18 +178,13 @@ def publish(uri: str) -> None:
 async def check(uri: str) -> None:
     """Ask what this document's state needs and hasn't been asked, publishing as each answer lands."""
     document = server.workspace.get_text_document(uri)
-    if is_python(document):
-        if not server.settings["docstrings"]:
-            return
-        jobs = [("f", job) for job in server.functions_wanted(server.plan(document.path, document.source))]
-    elif document.language_id in PROSE or document.uri.endswith((".md", ".txt", ".rst")):
-        jobs = [("p", part) for part in server.prose_wanted(document.source)]
-    else:
-        return
+    planned = server.plan(document.path, document.source)
+    jobs = [("p", part) for part in server.parts_wanted(document.path, document.source, finished_only=True)]
+    jobs += [("f", job) for job in server.functions_wanted(planned or [])]
     publish(uri)
 
-    async def one(kind, job) -> None:
-        key = job.key if kind == "p" else f"{job[1]}:{job[0].key}:{hash(job[2])}"
+    async def one(kind: str, job) -> None:
+        key = job.key if kind == "p" else function_key(*job)
         server.asking.add(key)
         try:
             await (server.ask(job) if kind == "p" else server.ask_function(*job))
@@ -210,7 +204,7 @@ async def ready(params: lsp.InitializedParams) -> None:
     root = server.workspace.root_path
     server.settings, server.rules = rules.load(Path(root) if root else None)
     try:
-        for line in await rules.calibrate(server.answer, server.rules, server.settings["model"]):
+        for line in await rules.calibrate(server.answer, server.rules):
             server.window_log_message(lsp.LogMessageParams(lsp.MessageType.Info, f"askls: {line}"))
     except serving.NotReady as error:
         warn_once(str(error))
@@ -241,13 +235,11 @@ async def changed(params: lsp.DidChangeTextDocumentParams) -> None:
 @server.feature(lsp.TEXT_DOCUMENT_HOVER)
 def hover(params: lsp.HoverParams) -> lsp.Hover | None:
     document = server.workspace.get_text_document(params.text_document.uri)
-    if is_python(document):
-        return None
     lines = document.source.split("\n")
     line = lines[params.position.line] if params.position.line < len(lines) else ""
     at = sum(len(x) + 1 for x in lines[: params.position.line])
     at += len(line.encode("utf-16-le")[: params.position.character * 2].decode("utf-16-le"))
-    for sentence in text.sentences(document.source, server.rules):
+    for sentence in server.sentences(document.path, document.source):
         answered = server.score(sentence)
         if sentence.start <= at <= sentence.end and answered:
             rows = [
@@ -264,41 +256,31 @@ async def check_files(paths: list[Path]) -> int:
     """`askls check`: every sentence and function of the files asked as the editor would, flags printed as
     path:line:column, exit 1 when any is flagged. Python files are checked against git's last commit."""
     server.settings, server.rules = rules.load(paths[0].resolve().parent)
-    for line in await rules.calibrate(server.answer, server.rules, server.settings["model"]):
+    for line in await rules.calibrate(server.answer, server.rules):
         print(f"rule: {line}", file=sys.stderr)
     gate = asyncio.Semaphore(16)
 
-    async def limited(coro):
+    async def limited(coro) -> None:
         async with gate:
             await coro
 
     flagged = 0
     for path in paths:
-        source = path.read_text()
-        if path.suffix == ".py":
-            if not server.settings["docstrings"]:
-                continue
-            planned = server.plan(str(path.resolve()), source)
-            await asyncio.gather(*(limited(server.ask_function(*job)) for job in server.functions_wanted(planned)))
-            spans = server.docstring_flags(source, planned)
-        else:
-            wanted = {p.key: p for s in text.sentences(source, server.rules) for p in server.parts(s)}
-            await asyncio.gather(*(limited(server.ask(p)) for p in wanted.values() if p.key not in server.answers))
-            spans = server.prose_flags(source)
-        for a, _, message, _ in spans:
+        name, source = str(path.resolve()), path.read_text()
+        planned = server.plan(name, source) or []
+        asks = [server.ask(p) for p in server.parts_wanted(name, source, finished_only=False)]
+        asks += [server.ask_function(*job) for job in server.functions_wanted(planned)]
+        await asyncio.gather(*(limited(a) for a in asks))
+        for a, _, message, _ in server.docstring_flags(source, planned) + server.rule_flags(name, source):
             at = position(source, a)
             print(f"{path}:{at.line + 1}:{at.character + 1}: {message}")
             flagged += 1
     return 1 if flagged else 0
 
 
-def models(settings: dict, loaded: list[dict]) -> list[str]:
-    return [settings["model"], *(r["model"] for r in loaded if "model" in r)]
-
-
 def main() -> None:
     if sys.argv[1:2] == ["setup"]:
-        raise SystemExit(serving.setup(models(*rules.load(Path.cwd()))))
+        raise SystemExit(serving.setup(rules.MODEL))
     if sys.argv[1:2] == ["check"]:
         try:
             raise SystemExit(asyncio.run(check_files([Path(p) for p in sys.argv[2:]])))

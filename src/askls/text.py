@@ -1,4 +1,5 @@
-"""Prose: the paragraphs and sentences of a Markdown or text file, and which rules a sentence has the shape of."""
+"""Prose: the paragraphs and sentences of a Markdown or text file, or of a code file's comments, and which rules a
+sentence has the shape of."""
 
 from __future__ import annotations
 
@@ -14,6 +15,12 @@ ITEM = re.compile(r"[ \t]*(?:[-*+]|\d+[.)])[ \t]+")  # a list item's marker
 FENCE = re.compile(r"[ \t]*(?:```|~~~)")
 LINK = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
 NOT_WORDS = re.compile(r"`[^`]*`|https?://\S+")  # code spans and URLs, which no shape should match
+# a code file's comments and docstrings; group 1 is a string, matched so that a "//" or "#" inside one is no comment
+COMMENT = re.compile(
+    r'"""[\s\S]*?"""|\'\'\'[\s\S]*?\'\'\'|/\*[\s\S]*?\*/|//[^\n]*|#[^\n]*'
+    r'|("(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\')'
+)
+MARKER = re.compile(r'^[ \t]*(?://+|#+!?|/\*+|\*+(?!/)|"""|\'\'\')|(?:\*+/|"""|\'\'\')$', re.M)
 
 
 @dataclass(frozen=True)
@@ -25,21 +32,30 @@ class Sentence:
     rules: tuple[str, ...]  # the rules whose shape it has
 
 
-def paragraphs(document: str) -> list[tuple[int, int]]:
-    """The prose paragraphs as (start, end) offsets: wrapped lines joined, each list item its own paragraph, and code,
-    headings, tables, HTML, quotes and link definitions left out."""
+def comments(source: str) -> str:
+    """A code file with all but its comments' and docstrings' words blanked, so prose offsets stay the file's own."""
+    out = [c if c == "\n" else " " for c in source]
+    for found in COMMENT.finditer(source):
+        if not found.group(1):
+            out[found.start() : found.end()] = MARKER.sub(lambda m: " " * len(m.group()), found.group())
+    return "".join(out)
+
+
+def paragraphs(document: str, markdown: bool = True) -> list[tuple[int, int]]:
+    """The prose paragraphs as (start, end) offsets: wrapped lines joined, and in Markdown each list item its own
+    paragraph, with code, headings, tables, HTML, quotes and link definitions left out."""
     found: list[tuple[int, int]] = []
     start = end = None
     fenced, previous_blank, offset = False, True, 0
     for line in document.splitlines(keepends=True):
         here, body = offset, line.rstrip("\r\n")
         offset += len(line)
-        if FENCE.match(body):
+        if markdown and FENCE.match(body):
             fenced = not fenced
         blank = not body.strip()
-        code = fenced or FENCE.match(body) or (previous_blank and body.startswith(("    ", "\t")))
-        item = ITEM.match(body)
-        if blank or code or SKIP.match(body) or item:
+        code = markdown and (fenced or FENCE.match(body) or (previous_blank and body.startswith(("    ", "\t"))))
+        item = markdown and ITEM.match(body)
+        if blank or code or (markdown and SKIP.match(body)) or item:
             if start is not None:
                 found.append((start, end))
             start = None
@@ -79,9 +95,9 @@ def shaped(sentence: str, index: int, count: int, rules: list[dict]) -> tuple[st
     return tuple(out)
 
 
-def sentences(document: str, rules: list[dict]) -> list[Sentence]:
+def sentences(document: str, rules: list[dict], markdown: bool = True) -> list[Sentence]:
     found: list[Sentence] = []
-    for base, stop in paragraphs(document):
+    for base, stop in paragraphs(document, markdown):
         text = document[base:stop]
         pieces: list[tuple[int, int]] = []
         cursor = 0

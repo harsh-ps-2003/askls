@@ -1,6 +1,7 @@
 # askls
 
-A small language server where every diagnostic is a yes/no question to a decision model running on your Mac.
+A small language server where every diagnostic is a yes/no question to a decision model, Kettei Core, running on
+your Mac.
 
 Write a rule as a question ("Does this sentence promise a date we haven't committed to?"), and askls underlines the
 sentences the model says yes to, about 50 ms after you finish typing one. It ships with one check that needs no rules
@@ -54,10 +55,26 @@ Put an `askls.json` at your project's root:
 
 - `question` is asked of each sentence of Markdown and text files. `"scope": "paragraph"` gives the model the
   paragraph before the sentence too.
+- `files` (optional) names other files by glob, such as `["*.js", "*.py"]`. In those, askls reads only the comments
+  and docstrings.
 - `find` (optional) asks only sentences with that pattern: cheaper, and fewer false alarms.
 - `examples` set the rule's threshold. If the model can't tell your flag examples from your pass examples, askls says
   so when it starts: reword the question, or the rule may be a pattern, not a judgment.
-- `model` (here or per rule) is any decision model `ippon serve` runs, including one you trained for the job.
+
+A rule for code comments:
+
+```json
+{
+  "name": "Known shortcut",
+  "question": "Does this code comment admit that the code is a shortcut, a hack or knowingly wrong?",
+  "files": ["*.py", "*.js", "*.ts"],
+  "find": "\\b(hack|workaround|temporary|for now|quick|fixme|todo|ugly)\\b"
+}
+```
+
+It flags "Hack for now: we retry twice because the server sometimes drops the first request" and leaves "Removes the
+temporary file once the upload finishes" alone. [examples/askls.json](examples/askls.json) has both rules with their
+examples.
 
 What works: questions about what a sentence means (a promise, blame, a claim that needs a source). What doesn't:
 grammar (passive voice), and who wrote it. Asking a decision model whether text was written by AI is a coin flip.
@@ -70,11 +87,11 @@ off with `"prose_habits": false`, and the docstring check with `"docstrings": fa
 Neovim:
 
 ```lua
-vim.lsp.config("askls", { cmd = { "askls" }, filetypes = { "markdown", "text", "python" } })
+vim.lsp.config("askls", { cmd = { "askls" }, filetypes = { "markdown", "text", "python", "javascript" } })
 vim.lsp.enable("askls")
 ```
 
-Any editor that speaks LSP can start `askls` the same way.
+List the filetypes your rules read. Any editor that speaks LSP can start `askls` the same way.
 
 ## Pre-commit and CI
 
