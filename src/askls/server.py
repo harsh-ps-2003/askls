@@ -103,7 +103,8 @@ class Askls(LanguageServer):
         for sentence in self.sentences(path, source):
             answered = self.score(sentence)
             for rule in self.rules:
-                if rule["id"] in answered and answered[rule["id"]] >= rule["bar"]:
+                # a rule flags once its bar is set (its examples are asked when askls starts)
+                if rule["id"] in answered and "bar" in rule and answered[rule["id"]] >= rule["bar"]:
                     message = f"{rule['name']} ({answered[rule['id']]:.2f})"
                     out.append((sentence.start, sentence.end, message, rule["id"]))
         return out
@@ -210,6 +211,8 @@ async def ready(params: lsp.InitializedParams) -> None:
     try:
         for line in await rules.calibrate(server.answer, server.rules):
             server.window_log_message(lsp.LogMessageParams(lsp.MessageType.Info, f"askls: {line}"))
+        for uri in list(server.workspace.text_documents):  # files opened meanwhile: flag with the bars now set
+            publish(uri)
     except serving.NotReady as error:
         warn_once(str(error))
     except httpx.HTTPError as error:
@@ -249,7 +252,7 @@ def hover(params: lsp.HoverParams) -> lsp.Hover | None:
             rows = [
                 f"| {r['name']} | {answered[r['id']]:.2f} | {r['bar']:.2f} |"
                 for r in server.rules
-                if r["id"] in answered
+                if r["id"] in answered and "bar" in r
             ]
             table = "\n".join(["| rule | P(yes) | bar |", "|---|---:|---:|", *rows])
             return lsp.Hover(contents=lsp.MarkupContent(lsp.MarkupKind.Markdown, table))
