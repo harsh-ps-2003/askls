@@ -1,0 +1,86 @@
+"""Rules: a project's askls.json, the built-in prose habits, and bars set from a rule's own examples.
+
+askls.json, at a project's root:
+
+    {
+      "model": "kettei-core",          // any decision model `ippon serve` runs; a rule can name its own
+      "prose_habits": true,            // the built-in rules (data/prose-habits.json)
+      "docstrings": true,              // stale docstrings in Python files
+      "rules": [
+        {"name": "Promise about later",
+         "question": "Does this sentence promise a feature or change that doesn't exist yet?",
+         "find": "\\b(will|soon|later)\\b",                       // optional: ask only sentences with this shape
+         "scope": "sentence",                                     // or "paragraph": the paragraph before it too
+         "examples": {"flag": ["Windows support will arrive next month."],
+                      "pass": ["The server will start when a client asks."]}}
+      ]
+    }
+
+A rule with examples gets its bar from the model's answers about them (midway between the two groups when they
+separate), and a report line says when they don't: then the question needs rewording, or the rule is a pattern, not a
+judgment. Without examples, a rule's bar is 0.5 unless it sets one."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import Awaitable, Callable
+from importlib.resources import files
+from pathlib import Path
+
+CONFIG = "askls.json"
+
+
+def find_config(start: Path) -> Path | None:
+    for folder in (start, *start.parents):
+        if (folder / CONFIG).is_file():
+            return folder / CONFIG
+    return None
+
+
+def load(root: Path | None) -> tuple[dict, list[dict]]:
+    """A project's settings and rules: the built-in prose habits (unless "prose_habits": false), then its own."""
+    path = find_config(root) if root else None
+    settings = {"model": "kettei-core", "prose_habits": True, "docstrings": True}
+    if path:
+        settings |= json.loads(path.read_text())
+    rules = (
+        json.loads(files("askls").joinpath("data/prose-habits.json").read_text()) if settings["prose_habits"] else []
+    )
+    for index, rule in enumerate(settings.get("rules", [])):
+        rules.append({"id": rule.get("id", f"rule-{index + 1}"), "bar": 0.5} | rule)
+    return settings, rules
+
+
+async def calibrate(
+    answer: Callable[[str, dict, str], Awaitable[dict[str, float]]], rules: list[dict], model: str
+) -> list[str]:
+    """Set each rule with examples' bar from the model's answers about them; one report line per such rule."""
+    report = []
+
+    async def one(rule: dict) -> None:
+        examples = rule.get("examples")
+        if not examples:
+            return
+        question = {rule["id"]: {"type": "noul", "instructions": rule["question"]}}
+        use = rule.get("model", model)
+        flag = [
+            a[rule["id"]] for a in await asyncio.gather(*(answer(t, question, use) for t in examples.get("flag", [])))
+        ]
+        keep = [
+            a[rule["id"]] for a in await asyncio.gather(*(answer(t, question, use) for t in examples.get("pass", [])))
+        ]
+        highest = max(keep, default=0.0)
+        if flag and min(flag) > highest:
+            rule["bar"] = round((min(flag) + highest) / 2, 3)
+            report.append(f"{rule['name']}: its examples separate, bar {rule['bar']:.2f}")
+        else:
+            rule["bar"] = round(min(1.0, highest + 0.001), 3)
+            caught = sum(p >= rule["bar"] for p in flag)
+            report.append(
+                f"{rule['name']}: its examples overlap (bar {rule['bar']:.2f} catches {caught} of "
+                f"{len(flag)}): reword the question, or make it a pattern"
+            )
+
+    await asyncio.gather(*(one(rule) for rule in rules))
+    return report

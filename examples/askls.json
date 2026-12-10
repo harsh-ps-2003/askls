@@ -1,0 +1,21 @@
+{
+  "rules": [
+    {
+      "name": "Promise about later",
+      "question": "Does this sentence promise a feature or change that doesn't exist yet?",
+      "find": "\\b(will|soon|later|planned|roadmap)\\b",
+      "examples": {
+        "flag": [
+          "Windows support will arrive next month.",
+          "We plan to add streaming soon.",
+          "Batching is coming in a later release."
+        ],
+        "pass": [
+          "The server will start when a client asks for it.",
+          "A model that doesn't fit will be refused.",
+          "The first request will download the model."
+        ]
+      }
+    }
+  ]
+}

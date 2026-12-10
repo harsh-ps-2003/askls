@@ -1,0 +1,57 @@
+[
+  {
+    "id": "contrast",
+    "name": "Not X but Y",
+    "find": "(?:\\bnot\\b|n['’]t\\b|\\bnever\\b)[^.?!]*?(?:\\bbut\\b|[,;:—–]\\s*(?:it|this|that|they|we|he|she|you)\\b|\\brather\\b|\\binstead\\b)",
+    "question": "Is this sentence a catchy line rather than a plain statement of fact?",
+    "bar": 0.5
+  },
+  {
+    "id": "opener",
+    "name": "Staged opener",
+    "max_words": 6,
+    "question": "Does this sentence only announce what comes next, without saying anything itself, such as \"Here's the thing.\" or \"Let's dive in.\"?",
+    "bar": 0.5,
+    "edge": "start",
+    "min_sentences": 2
+  },
+  {
+    "id": "triad",
+    "name": "Forced triad",
+    "find": "\\b[\\w-]+(?: [\\w-]+)?, [\\w-]+(?: [\\w-]+)?,? (?:and|or) [\\w-]+",
+    "question": "Is this sentence's list of three a catchy flourish rather than a plain statement of fact?",
+    "bar": 0.62
+  },
+  {
+    "id": "inflation",
+    "name": "Inflated significance",
+    "find": "\\b(?:pivotal|turning point|testament|game[- ]chang\\w*|new era|historic\\w*|landmark|watershed|revolutioni[sz]\\w*|transformative|paradigm|forever|redefin\\w*|reshap\\w*|groundbreaking|milestone|legacy|underscor\\w*|changes everything|defining moment)\\b",
+    "question": "Does this sentence call something historic or a turning point without showing why?",
+    "bar": 0.5
+  },
+  {
+    "id": "hedges",
+    "name": "Stacked hedges",
+    "find": "\\b(?:could|might|may|perhaps|possibly|potentially|arguably|somewhat|seem\\w*|conceivably|presumably|likely)\\b",
+    "count": 2,
+    "question": "Does this sentence use several words of doubt, like could, potentially, might, perhaps or arguably?",
+    "bar": 0.579
+  },
+  {
+    "id": "selling",
+    "name": "Sales language",
+    "find": "\\b(?:seamless\\w*|effortless\\w*|powerful|cutting[- ]edge|next[- ]level|state[- ]of[- ]the[- ]art|revolutionary|unlock\\w*|unleash\\w*|supercharg\\w*|blazing\\w*|ultimate|world[- ]class|best[- ]in[- ]class|delightful|intuitive|elevat\\w*|empower\\w*|game[- ]chang\\w*|innovative|streamlin\\w*)\\b",
+    "question": "Does this sentence sound like an advertisement?",
+    "bar": 0.96
+  },
+  {
+    "id": "closer",
+    "name": "Empty closer",
+    "max_words": 7,
+    "edge": "end",
+    "question": "Does the last sentence only repeat or hype the paragraph, adding no new fact?",
+    "bar": 0.5,
+    "scope": "paragraph",
+    "min_sentences": 2
+  }
+]
