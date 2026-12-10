@@ -2,9 +2,10 @@
 
     askls                 # speak LSP on stdin and stdout (an editor starts it)
     askls check FILE...   # print the diagnostics of files and exit 1 if any (pre-commit, CI)
+    askls setup           # download the models askls.json names (once; ippon says the size first)
 
-IPPON_URL (default http://127.0.0.1:8000) names the server. Prose rules apply to Markdown and text, stale docstrings
-to Python (see rules.py and docstrings.py)."""
+askls finds ippon's server for each model and starts one when none runs (IPPON_URL names your own instead).
+Prose rules apply to Markdown and text, stale docstrings to Python (see rules.py and docstrings.py)."""
 
 from __future__ import annotations
 
@@ -17,9 +18,8 @@ import httpx
 from lsprotocol import types as lsp
 from pygls.lsp.server import LanguageServer
 
-from . import docstrings, rules, text
+from . import docstrings, rules, serving, text
 
-URL = __import__("os").environ.get("IPPON_URL", "http://127.0.0.1:8000")
 PROSE = {"markdown", "plaintext", "text", "txt", "rst"}
 
 
@@ -36,18 +36,24 @@ class Part:
 class Askls(LanguageServer):
     def __init__(self) -> None:
         super().__init__("askls", "0.1.0")
-        self.http = httpx.AsyncClient(base_url=URL, timeout=60)
+        self.http = httpx.AsyncClient(timeout=60)
+        self.servers = serving.Servers()
         self.settings, self.rules = rules.load(None)
         self.answers: dict[str, dict] = {}  # a part's key, or a function's -> its answers
         self.asking: set[str] = set()
         self.before: dict[str, str | None] = {}  # a Python file's path -> its text at git's last commit
 
     async def answer(self, state: str, questions: dict, model: str) -> dict:
-        response = await self.http.post(
-            "/v1/systemone",
-            json={"model": model, "state": state, "questions": questions},
-            headers={"X-Ippon-Client": "askls"},
-        )
+        url = await self.servers.url(model)
+        try:
+            response = await self.http.post(
+                f"{url}/v1/systemone",
+                json={"model": model, "state": state, "questions": questions},
+                headers={"X-Ippon-Client": "askls"},
+            )
+        except httpx.ConnectError:
+            self.servers.forget(model)  # it stopped: the next request starts it again
+            raise
         response.raise_for_status()
         return {k: a.get("noul", a.get("probabilities")) for k, a in response.json()["answers"].items()}
 
@@ -188,6 +194,8 @@ async def check(uri: str) -> None:
         server.asking.add(key)
         try:
             await (server.ask(job) if kind == "p" else server.ask_function(*job))
+        except serving.NotReady as error:
+            warn_once(str(error))
         except (httpx.HTTPError, KeyError) as error:
             server.window_log_message(lsp.LogMessageParams(lsp.MessageType.Warning, f"askls: {error}"))
         finally:
@@ -204,10 +212,20 @@ async def ready(params: lsp.InitializedParams) -> None:
     try:
         for line in await rules.calibrate(server.answer, server.rules, server.settings["model"]):
             server.window_log_message(lsp.LogMessageParams(lsp.MessageType.Info, f"askls: {line}"))
+    except serving.NotReady as error:
+        warn_once(str(error))
     except httpx.HTTPError as error:
-        server.window_log_message(
-            lsp.LogMessageParams(lsp.MessageType.Warning, f"askls: ippon serve isn't reachable at {URL}: {error}")
-        )
+        server.window_log_message(lsp.LogMessageParams(lsp.MessageType.Warning, f"askls: {error}"))
+
+
+WARNED: set[str] = set()
+
+
+def warn_once(message: str) -> None:
+    """A popup the first time, not on every keystroke after."""
+    if message not in WARNED:
+        WARNED.add(message)
+        server.window_show_message(lsp.ShowMessageParams(lsp.MessageType.Warning, f"askls: {message}"))
 
 
 @server.feature(lsp.TEXT_DOCUMENT_DID_OPEN)
@@ -274,9 +292,19 @@ async def check_files(paths: list[Path]) -> int:
     return 1 if flagged else 0
 
 
+def models(settings: dict, loaded: list[dict]) -> list[str]:
+    return [settings["model"], *(r["model"] for r in loaded if "model" in r)]
+
+
 def main() -> None:
+    if sys.argv[1:2] == ["setup"]:
+        raise SystemExit(serving.setup(models(*rules.load(Path.cwd()))))
     if sys.argv[1:2] == ["check"]:
-        raise SystemExit(asyncio.run(check_files([Path(p) for p in sys.argv[2:]])))
+        try:
+            raise SystemExit(asyncio.run(check_files([Path(p) for p in sys.argv[2:]])))
+        except serving.NotReady as error:
+            print(f"askls: {error}", file=sys.stderr)
+            raise SystemExit(2) from None
     server.start_io()
 
 

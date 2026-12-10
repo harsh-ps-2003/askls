@@ -6,13 +6,16 @@ Write a rule as a question ("Does this sentence promise a date we haven't commit
 sentences the model says yes to, about 50 ms after you finish typing one. It ships with one check that needs no rules
 at all: it underlines the sentence of a Python docstring that your change just made false.
 
-It runs the model through [ippon](https://github.com/sqwishai/ippon), so it needs an Apple silicon Mac.
+It runs the model through [ippon](https://github.com/sqwishai/ippon), which comes with it, so it needs an Apple
+silicon Mac.
 
 ```sh
-curl -fsSL https://sqwish.ai/ippon/install.sh | sh   # ippon
-ippon pull kettei-core && ippon serve kettei-core --detach
 uv tool install git+https://github.com/harsh-ps-2003/askls
+askls setup   # once: downloads the model (Kettei Core, 10 GB), saying the size first
 ```
+
+askls starts the model server itself when your editor first asks, and reuses one that is already running. It never
+downloads a model on its own. To use a server you run yourself, set `IPPON_URL`.
 
 ## Stale docstrings
 
