@@ -1,23 +1,19 @@
 # askls
 
-A small language server where every diagnostic is a yes/no question to
-[Kettei Core](https://huggingface.co/Sqwish/Kettei-Core), a decision model running on your Mac. It runs Kettei Core
-only: every threshold and default here was measured on it.
+A small language server where every diagnostic is a yes/no question to a decision model running on your Mac.
 
 Write a rule as a question ("Does this sentence promise a date we haven't committed to?"), and askls underlines the
 sentences the model says yes to, about 50 ms after you finish typing one. It ships with one check that needs no rules
 at all: it underlines the sentence of a Python docstring that your change just made false.
 
-It runs the model through [ippon](https://github.com/sqwishai/ippon), which comes with it, so it needs an Apple
-silicon Mac.
-
 ```sh
 uv tool install git+https://github.com/harsh-ps-2003/askls
 ```
 
-The first time your editor starts askls, it downloads Kettei Core (10 GB, once) and tells you when it starts and
-ends. After that it starts the model server itself, or reuses one already running. To use a server you run yourself,
-set `IPPON_URL`.
+It needs an Apple silicon Mac. The first time your editor starts askls, it downloads
+[Kettei Core](https://huggingface.co/Sqwish/Kettei-Core) (10 GB, once), the model every threshold here was measured
+on, and tells you when the download starts and ends. It runs the model with [ippon](https://github.com/sqwishai/ippon),
+starting the server itself or reusing one already running. To use a server you run yourself, set `IPPON_URL`.
 
 ## Stale docstrings
 
