@@ -50,8 +50,9 @@ Done when the rule has a question, at least 3 minimal pairs, and `find` when the
 
 ## 3. Test it
 
-Kettei Core must be on the Mac. The first `askls check` downloads it (10 GB, once), so tell the user before the first
-run if it may not be there yet.
+When `askls` isn't installed, install it (Apple silicon Macs only):
+`uv tool install git+https://github.com/harsh-ps-2003/askls`. The first `askls check` downloads Kettei Core
+(10 GB, once, with its progress on stderr) and then answers; tell the user that is what the wait is.
 
 ```sh
 askls check docs/guide.md    # or a code file the rule's `files` names
