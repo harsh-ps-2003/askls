@@ -84,6 +84,19 @@ grammar (passive voice), and who wrote it. Asking a decision model whether text 
 A few built-in rules flag common filler habits ("Here's the thing.", "It's not X, it's Y", stacked hedges). Turn them
 off with `"prose_habits": false`, and the docstring check with `"docstrings": false`.
 
+## Agent skill
+
+[skills/askls](skills/askls/SKILL.md) teaches a coding agent to write a rule with you: it checks the question is a
+judgment Kettei Core can make, writes examples as minimal pairs, and rewords the question until `askls check` says
+its examples separate. To add it to Claude Code:
+
+```sh
+mkdir -p ~/.claude/skills/askls && curl -fsSL -o ~/.claude/skills/askls/SKILL.md \
+  https://raw.githubusercontent.com/harsh-ps-2003/askls/main/skills/askls/SKILL.md
+```
+
+Other agents that read `SKILL.md` files take the same file.
+
 ## Editors
 
 Neovim:
